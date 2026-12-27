@@ -1,0 +1,64 @@
+name: Upstream Sync Check
+
+# Ikut alur sumber rasmi: Telegram -> Nagram X Turbo -> LupyGram.
+# Weekly + manual check. Opens a sync PR for human review.
+# Never merges to dev, never builds/releases automatically.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 1 * * 1' # Mondays 09:00 Asia/Kuala_Lumpur
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+      - name: Fetch upstream and report lag
+        id: lag
+        run: |
+          git remote add upstream https://github.com/temporaryna/NagramXTurbo.git
+          git fetch upstream dev
+          behind=$(git rev-list --count HEAD..upstream/dev)
+          ahead=$(git rev-list --count upstream/dev..HEAD)
+          echo "behind=$behind" >> "$GITHUB_OUTPUT"
+          echo "ahead=$ahead" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Upstream lag"
+            echo "- Behind upstream dev: $behind commits"
+            echo "- LupyGram-only commits: $ahead"
+            echo "- Upstream head: $(git log -1 --format='%h %cs %s' upstream/dev)"
+            echo "- LupyGram head: $(git log -1 --format='%h %cs %s' HEAD)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Try merge into sync branch
+        if: steps.lag.outputs.behind != '0'
+        id: merge
+        run: |
+          branch="sync/upstream-$(date +%Y%m%d)"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          git config user.name "lupygram-sync"
+          git config user.email "sync@users.noreply.github.com"
+          git checkout -b "$branch"
+          if git merge --no-edit upstream/dev; then
+            echo "conflicts=none" >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only --diff-filter=U > /tmp/conflicts.txt || true
+            echo "conflicts=$(wc -l < /tmp/conflicts.txt)" >> "$GITHUB_OUTPUT"
+            git add -A
+            git commit -m "Sync upstream (CONFLICTS - resolve before merge)" || true
+          fi
+          git push origin "$branch"
+      - name: Open sync PR (human review + second-account test required)
+        if: steps.lag.outputs.behind != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr create --base dev --head "${{ steps.merge.outputs.branch }}" \
+            --title "Sync upstream Nagram X Turbo (${{ steps.lag.outputs.behind }} commits, conflicts: ${{ steps.merge.outputs.conflicts }})" \
+            --body "Automated upstream sync. Do NOT auto-merge or release: resolve conflicts, build via lupygram.yml, test on a second account, then merge. Update version-lag record in LUPYGRAM.md." || true

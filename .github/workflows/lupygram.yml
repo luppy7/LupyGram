@@ -1,0 +1,91 @@
+name: LupyGram Build
+
+# Manual only: full Telegram build is heavy. Never auto-release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build arm64 APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      NATIVE_TARGET: arm64-v8a
+      CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
+      CCACHE_HARDLINK: "true"
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: "8G"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Apply media submodule patch (upstream step)
+        run: |
+          if [ -f TMessagesProj_Modules/media/libraries/common_ktx/build.gradle ]; then
+            git -C TMessagesProj_Modules/media apply "$GITHUB_WORKSPACE/docs/patches/0001-drop-legacy-kotlin-android-apply-for-AGP9-built-in-K.patch"
+          fi
+          for m in container database decoder exoplayer_dash exoplayer_hls session effect muxer transformer inspector inspector_frame; do
+            touch "TMessagesProj_Modules/media/libraries/$m/proguard-rules.txt" 2>/dev/null || true
+          done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "build-tools;36.0.0 ndk;27.2.12479018 platforms;android-36"
+      - name: Check required secrets (own api_id + own keystore)
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+          APP_HASH: ${{ secrets.APP_HASH }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASS: ${{ secrets.ALIAS_PASS }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          : "${APP_ID:?Missing APP_ID secret - create your own at my.telegram.org}"
+          : "${APP_HASH:?Missing APP_HASH secret}"
+          : "${RELEASE_KEYSTORE_BASE64:?Missing RELEASE_KEYSTORE_BASE64 secret}"
+          : "${ALIAS_NAME:?Missing ALIAS_NAME secret}"
+          : "${ALIAS_PASS:?Missing ALIAS_PASS secret}"
+          : "${KEYSTORE_PASS:?Missing KEYSTORE_PASS secret}"
+          if [ "$APP_ID" = "4" ] || [ "$APP_ID" = "6" ]; then
+            echo "::error::APP_ID must be your own, not official/sample"; exit 1
+          fi
+      - name: Decode own keystore + optional Firebase config
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          umask 077
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > TMessagesProj/nagramxturbo.jks
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > TMessagesProj/google-services.json
+          fi
+          echo "sdk.dir=${ANDROID_HOME}" >> local.properties
+      - name: Assemble release APK (arm64, regular - not base)
+        env:
+          TELEGRAM_APP_ID: ${{ secrets.APP_ID }}
+          TELEGRAM_APP_HASH: ${{ secrets.APP_HASH }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASS: ${{ secrets.ALIAS_PASS }}
+        run: |
+          ./gradlew --build-cache TMessagesProj:assembleRelease
+          mkdir -p out
+          apk=$(find TMessagesProj/build/outputs/apk -name '*arm64-v8a*.apk' ! -name '*_base*' | head -n 1)
+          : "${apk:?No arm64 APK produced}"
+          cp "$apk" out/LupyGram-arm64.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)
+          "$tools/apksigner" verify --print-certs out/LupyGram-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lupygram-arm64-apk
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
