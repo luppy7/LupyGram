@@ -1,6 +1,11 @@
-name: LupyGram Build
+name: LupyGram Test Build
 
 # Manual only: full Telegram build is heavy. Never auto-release.
+# TEST BUILD: signed with an ephemeral CI-generated keystore (new signature
+# every run, cannot update over a previous test install - uninstall first).
+# Second account only. Proper release signing with the owner's keystore
+# (RELEASE_KEYSTORE_BASE64 / ALIAS_NAME / ALIAS_PASS / KEYSTORE_PASS secrets)
+# must be set up before any main-account use.
 on:
   workflow_dispatch:
 
@@ -39,53 +44,61 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: "build-tools;36.0.0 ndk;27.2.12479018 platforms;android-36"
-      - name: Check required secrets (own api_id + own keystore)
+      - name: Check required secrets (own api_id only, test signing)
         env:
           APP_ID: ${{ secrets.APP_ID }}
           APP_HASH: ${{ secrets.APP_HASH }}
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
-          ALIAS_PASS: ${{ secrets.ALIAS_PASS }}
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
           : "${APP_ID:?Missing APP_ID secret - create your own at my.telegram.org}"
           : "${APP_HASH:?Missing APP_HASH secret}"
-          : "${RELEASE_KEYSTORE_BASE64:?Missing RELEASE_KEYSTORE_BASE64 secret}"
-          : "${ALIAS_NAME:?Missing ALIAS_NAME secret}"
-          : "${ALIAS_PASS:?Missing ALIAS_PASS secret}"
-          : "${KEYSTORE_PASS:?Missing KEYSTORE_PASS secret}"
           if [ "$APP_ID" = "4" ] || [ "$APP_ID" = "6" ]; then
             echo "::error::APP_ID must be your own, not official/sample"; exit 1
           fi
-      - name: Decode own keystore + optional Firebase config
+      - name: Generate ephemeral test keystore + optional Firebase config
         env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           umask 077
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > TMessagesProj/nagramxturbo.jks
+          # Ephemeral test signing only: random password, keystore exists
+          # only on this runner and is discarded. Each run has a different
+          # signature, so uninstall any previous test build before install.
+          test_pass=$(openssl rand -hex 24)
+          echo "::add-mask::$test_pass"
+          keytool -genkeypair -keystore TMessagesProj/nagramxturbo.jks \
+            -storetype PKCS12 -alias lupygram-test \
+            -keyalg RSA -keysize 2048 -validity 365 \
+            -storepass "$test_pass" -keypass "$test_pass" \
+            -dname "CN=LupyGram Test, O=LupyGram, C=MY"
+          {
+            echo "KEYSTORE_PASS=$test_pass"
+            echo "ALIAS_NAME=lupygram-test"
+            echo "ALIAS_PASS=$test_pass"
+          } >> "$GITHUB_ENV"
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > TMessagesProj/google-services.json
           fi
           echo "sdk.dir=${ANDROID_HOME}" >> local.properties
-      - name: Assemble release APK (arm64, regular - not base)
+      - name: Assemble debug test APK (arm64, regular - not base)
         env:
           TELEGRAM_APP_ID: ${{ secrets.APP_ID }}
           TELEGRAM_APP_HASH: ${{ secrets.APP_HASH }}
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
-          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
-          ALIAS_PASS: ${{ secrets.ALIAS_PASS }}
         run: |
-          ./gradlew --build-cache TMessagesProj:assembleRelease
+          ./gradlew --build-cache TMessagesProj:assembleDebug
           mkdir -p out
           apk=$(find TMessagesProj/build/outputs/apk -name '*arm64-v8a*.apk' ! -name '*_base*' | head -n 1)
           : "${apk:?No arm64 APK produced}"
-          cp "$apk" out/LupyGram-arm64.apk
+          cp "$apk" out/LupyGram-test-arm64.apk
           tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)
-          "$tools/apksigner" verify --print-certs out/LupyGram-arm64.apk
+          "$tools/apksigner" verify --print-certs out/LupyGram-test-arm64.apk
+          {
+            echo "## LupyGram TEST build"
+            echo "Ephemeral CI test signature - second account only."
+            echo "Uninstall any previous test build before installing."
+            echo "Proper release signing required before main-account use."
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: lupygram-arm64-apk
-          path: out/
+          name: lupygram-test-arm64-apk
+          path: out/LupyGram-test-arm64.apk
           if-no-files-found: error
           retention-days: 14
