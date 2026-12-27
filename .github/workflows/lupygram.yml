@@ -76,6 +76,38 @@ jobs:
           } >> "$GITHUB_ENV"
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > TMessagesProj/google-services.json
+          else
+            # google-services Gradle plugin fails the build when the file is
+            # absent, so it is NOT optional. Test builds without a Firebase
+            # project get a placeholder for our package name: build passes,
+            # push notifications simply do not work until a real
+            # google-services.json secret is set.
+            cat > TMessagesProj/google-services.json <<'JSON'
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "lupygram-test-placeholder",
+              "storage_bucket": "lupygram-test-placeholder.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+                  "android_client_info": { "package_name": "com.naqibb.lupygram" }
+                },
+                "oauth_client": [],
+                "api_key": [
+                  { "current_key": "AIzaSyA00000000000000000000000000000000" }
+                ],
+                "services": {
+                  "appinvite_service": { "other_platform_oauth_client": [] }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          JSON
+            echo "::warning::No GOOGLE_SERVICES_JSON_BASE64 secret - placeholder google-services.json used, push notifications will not work in this test build."
           fi
           echo "sdk.dir=${ANDROID_HOME}" >> local.properties
       - name: Assemble debug test APK (arm64, regular - not base)
@@ -83,7 +115,8 @@ jobs:
           TELEGRAM_APP_ID: ${{ secrets.APP_ID }}
           TELEGRAM_APP_HASH: ${{ secrets.APP_HASH }}
         run: |
-          ./gradlew --build-cache TMessagesProj:assembleDebug
+          set -o pipefail
+          ./gradlew --build-cache TMessagesProj:assembleDebug 2>&1 | tee gradle-build.log
           mkdir -p out
           apk=$(find TMessagesProj/build/outputs/apk -name '*arm64-v8a*.apk' ! -name '*_base*' | head -n 1)
           : "${apk:?No arm64 APK produced}"
@@ -96,6 +129,13 @@ jobs:
             echo "Uninstall any previous test build before installing."
             echo "Proper release signing required before main-account use."
           } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: lupygram-gradle-log
+          path: gradle-build.log
+          if-no-files-found: ignore
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: lupygram-test-arm64-apk
