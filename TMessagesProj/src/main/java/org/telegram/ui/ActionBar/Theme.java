@@ -3849,6 +3849,17 @@ public class Theme {
         themes.add(themeInfo);
         themesDict.put("Night", themeInfo);
 
+        // LupyGram neon pink theme
+        themeInfo = new ThemeInfo();
+        themeInfo.name = "LupyGram";
+        themeInfo.assetName = "lupygram.attheme";
+        themeInfo.previewBackgroundColor = 0xff000000;
+        themeInfo.previewInColor = 0xff1a1a1a;
+        themeInfo.previewOutColor = 0xffff2e88;
+        themeInfo.sortIndex = 5;
+        themes.add(themeInfo);
+        themesDict.put("LupyGram", themeInfo);
+
         themeInfo = new ThemeInfo();
         themeInfo.name = "AMOLED";
         themeInfo.assetName = "amoled.attheme";

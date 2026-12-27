@@ -1417,7 +1417,7 @@ object NaConfig {
         addConfig(
             "AutoUpdateChannel",
             ConfigItem.configTypeInt,
-            1 // 0: off; 1: release; 2: beta
+            0 // LupyGram: 0: off; 1: release; 2: beta
         )
     val premiumItemEmojiStatus =
         addConfig(
@@ -1847,7 +1847,7 @@ object NaConfig {
         }
         // autoUpdateChannel: 0=OFF, 1=RELEASE, 2=BETA; clamp invalid only
         if (autoUpdateChannel.Int() !in 0..2) {
-            autoUpdateChannel.setConfigInt(1)
+            autoUpdateChannel.setConfigInt(0)
         }
         if (!getPreferences().contains(idDcType.key) && !getPreferences().getBoolean(
                 "ShowIdAndDc", true
